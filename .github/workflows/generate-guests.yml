@@ -6,15 +6,19 @@ on:
       count_per_runner:
         description: 'Accounts per runner'
         required: true
-        default: '10'
+        default: '8'
       threads:
         description: 'Threads per runner'
         required: true
-        default: '4'
+        default: '8'
       region:
         description: 'Target region (IND, BD, SG, etc.)'
         required: true
         default: 'IND'
+      prefix:
+        description: 'Nickname prefix'
+        required: true
+        default: 'CGXVIVEK'
 
 jobs:
   generate:
@@ -22,28 +26,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
       - name: Install dependencies
-        run: pip install requests pycryptodome
+        run: python3 -m pip install -q --no-cache-dir requests pycryptodome
 
       - name: Generate guest accounts
         run: |
-          python cgxguestgen.py \
+          python3 cgxguestgen.py \
             --count "${{ github.event.inputs.count_per_runner }}" \
             --threads "${{ github.event.inputs.threads }}" \
-            --delay 0.3 \
+            --delay 0 \
             --retry-429 \
-            --backoff 6.0 \
+            --max-retries 1 \
+            --backoff 2.5 \
             --region "${{ github.event.inputs.region }}" \
+            --prefix "${{ github.event.inputs.prefix }}" \
             --out "accounts_runner_${{ matrix.runner }}.json"
 
       - name: Upload accounts artifact

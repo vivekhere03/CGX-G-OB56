@@ -248,11 +248,11 @@ def choose_newbie(sess: requests.Session, reg_acc_id: int) -> None:
     sess.post(f"{MAJOR_BASE}/ChooseNewbieChoice", data=aes_enc(pb), headers=ff_headers(host="loginbp.ppmainecoonghj.com"), timeout=15)
 
 
-def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: float, region: str) -> dict:
+def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: float, region: str, prefix: str) -> dict:
     if delay > 0:
         time.sleep(idx * delay)
     sess = requests.Session()
-    nick = make_bot_nickname()
+    nick = make_bot_nickname(prefix)
     res = {"idx": idx, "nick": nick, "region": region, "stage": "init", "ok": False, "error": ""}
     try:
         res["stage"] = "guest:register"
@@ -262,9 +262,10 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
                 g = garena_register_and_token(sess)
                 break
             except Exception as e:
-                if retry_429 and "429" in str(e) and attempt < max_retries:
+                err_s = str(e)
+                transient = ("429" in err_s) or ("RemoteDisconnected" in err_s) or ("Connection" in err_s)
+                if retry_429 and transient and attempt < max_retries:
                     wait_s = backoff * (attempt + 1)
-                    print(f"[429] #{idx} backing off {wait_s:.1f}s (retry {attempt + 1}/{max_retries})...")
                     time.sleep(wait_s)
                     continue
                 raise
@@ -292,13 +293,14 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Standalone Garena + MajorRegister Guest Generator")
-    ap.add_argument("--count", type=int, default=10, help="Number of accounts to attempt")
-    ap.add_argument("--threads", type=int, default=4, help="Concurrent worker threads")
-    ap.add_argument("--delay", type=float, default=0.2, help="Stagger delay (seconds * idx)")
-    ap.add_argument("--retry-429", action="store_true", help="Retry HTTP 429 with backoff")
-    ap.add_argument("--max-retries", type=int, default=5, help="Max 429 retries per account")
-    ap.add_argument("--backoff", type=float, default=6.0, help="Base backoff seconds on 429")
+    ap.add_argument("--count", type=int, default=8, help="Number of accounts to attempt")
+    ap.add_argument("--threads", type=int, default=8, help="Concurrent worker threads")
+    ap.add_argument("--delay", type=float, default=0.0, help="Stagger delay (seconds * idx)")
+    ap.add_argument("--retry-429", action="store_true", help="Retry HTTP 429 / transient errors with backoff")
+    ap.add_argument("--max-retries", type=int, default=1, help="Max retries per account")
+    ap.add_argument("--backoff", type=float, default=2.5, help="Base backoff seconds")
     ap.add_argument("--region", default="IND", help="Region tag (default IND)")
+    ap.add_argument("--prefix", default=NICK_PREFIX, help="Nickname prefix")
     ap.add_argument("--out", default="accounts_out.json", help="Save created accounts JSON")
     args = ap.parse_args()
 
@@ -308,7 +310,7 @@ def main() -> int:
     lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=max(1, args.threads)) as ex:
         futs = [
-            ex.submit(worker, i, args.delay, args.retry_429, args.max_retries, args.backoff, args.region)
+            ex.submit(worker, i, args.delay, args.retry_429, args.max_retries, args.backoff, args.region, args.prefix)
             for i in range(args.count)
         ]
         for fut in as_completed(futs):
