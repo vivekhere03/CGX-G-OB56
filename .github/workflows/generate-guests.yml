@@ -4,11 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       count_per_runner:
-        description: 'Accounts per runner'
+        description: 'Total accounts per runner'
+        required: true
+        default: '100'
+      batch_size:
+        description: 'Burst size per cooldown cycle'
         required: true
         default: '8'
+      batch_cooldown:
+        description: 'Cooldown seconds between bursts'
+        required: true
+        default: '35'
       threads:
-        description: 'Threads per runner'
+        description: 'Threads per burst'
         required: true
         default: '8'
       region:
@@ -26,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -38,11 +46,13 @@ jobs:
         run: |
           python3 cgxguestgen.py \
             --count "${{ github.event.inputs.count_per_runner }}" \
+            --batch-size "${{ github.event.inputs.batch_size }}" \
+            --batch-cooldown "${{ github.event.inputs.batch_cooldown }}" \
             --threads "${{ github.event.inputs.threads }}" \
             --delay 0 \
             --retry-429 \
-            --max-retries 1 \
-            --backoff 2.5 \
+            --max-retries 2 \
+            --backoff 5.0 \
             --region "${{ github.event.inputs.region }}" \
             --prefix "${{ github.event.inputs.prefix }}" \
             --out "accounts_runner_${{ matrix.runner }}.json"

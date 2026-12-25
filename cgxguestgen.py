@@ -37,6 +37,13 @@ NICK_PREFIX = "CGXVIVEK"
 SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 NAME_LIMIT = 12
 
+REGION_LANG = {
+    "BD": "bn", "IND": "hi", "PK": "ur", "SG": "en", "ID": "id",
+    "ME": "ar", "CIS": "ru", "TH": "th", "EU": "en", "US": "en",
+    "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en",
+    "MY": "ms", "PH": "en", "TW": "zh",
+}
+
 GGRE_LOGIN_HEX = (
     "4747524501010100940200005f17e71ac1e9434eb38deaaec2f5661f02ba619eaa621888eec55fdc22e868ed4eead3"
     "b54671309d7993c2c88bf9322384f87c65c0eab207e4cae4060f1eaad15136598ef7a1c76af286ff7edac2078693c4"
@@ -214,8 +221,9 @@ def garena_register_and_token(sess: requests.Session) -> dict:
     return garena_token_only(sess, str(d1["uid"]), pw, dev_id)
 
 
-def major_register(sess: requests.Session, g: dict, nickname: str) -> tuple[str, int]:
+def major_register(sess: requests.Session, g: dict, nickname: str, region: str = "IND") -> tuple[str, int]:
     f14 = bytes(b ^ XOR_KEYSTREAM[i % 32] for i, b in enumerate(g["open_id"].encode("utf-8")))
+    lang = REGION_LANG.get(region.upper(), "en")
     r = None
     for attempt in range(5):
         cand_nick = nickname if attempt == 0 else make_bot_nickname()
@@ -228,7 +236,7 @@ def major_register(sess: requests.Session, g: dict, nickname: str) -> tuple[str,
             + pb_field_varint(7, 1)
             + pb_field_varint(13, 1)
             + pb_field_bytes(14, f14)
-            + pb_field_str(15, "en")
+            + pb_field_str(15, lang)
             + pb_field_varint(16, 3)
             + pb_field_str(20, CLIENT_VERSION)
             + pb_field_varint(21, 1)
@@ -253,7 +261,7 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
         time.sleep(idx * delay)
     sess = requests.Session()
     nick = make_bot_nickname(prefix)
-    res = {"idx": idx, "nick": nick, "region": region, "stage": "init", "ok": False, "error": ""}
+    res = {"idx": idx, "nick": nick, "region": region.upper(), "stage": "init", "ok": False, "error": ""}
     try:
         res["stage"] = "guest:register"
         g = None
@@ -263,16 +271,15 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
                 break
             except Exception as e:
                 err_s = str(e)
-                transient = ("429" in err_s) or ("RemoteDisconnected" in err_s) or ("Connection" in err_s)
+                transient = any(k in err_s for k in ("429", "RemoteDisconnected", "Connection", "Expecting value", "timed out"))
                 if retry_429 and transient and attempt < max_retries:
-                    wait_s = backoff * (attempt + 1)
-                    time.sleep(wait_s)
+                    time.sleep(backoff * (attempt + 1))
                     continue
                 raise
         res["uid"] = g["uid"]
 
         res["stage"] = "MajorRegister"
-        final_nick, acc_id = major_register(sess, g, nick)
+        final_nick, acc_id = major_register(sess, g, nick, region)
         choose_newbie(sess, acc_id)
         res["nick"] = final_nick
         res["account_id"] = acc_id
@@ -281,7 +288,7 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
         res["account"] = {
             **g,
             "nickname": final_nick,
-            "region": region,
+            "region": region.upper(),
             "registered": True,
             "account_id": acc_id,
         }
@@ -293,34 +300,46 @@ def worker(idx: int, delay: float, retry_429: bool, max_retries: int, backoff: f
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Standalone Garena + MajorRegister Guest Generator")
-    ap.add_argument("--count", type=int, default=8, help="Number of accounts to attempt")
-    ap.add_argument("--threads", type=int, default=8, help="Concurrent worker threads")
-    ap.add_argument("--delay", type=float, default=0.0, help="Stagger delay (seconds * idx)")
+    ap.add_argument("--count", type=int, default=8, help="Total accounts to attempt")
+    ap.add_argument("--threads", type=int, default=8, help="Concurrent worker threads per batch")
+    ap.add_argument("--batch-size", type=int, default=8, help="Accounts per burst batch (0 = all at once)")
+    ap.add_argument("--batch-cooldown", type=float, default=35.0, help="Seconds to wait between batches")
+    ap.add_argument("--delay", type=float, default=0.0, help="Stagger delay (seconds * idx within batch)")
     ap.add_argument("--retry-429", action="store_true", help="Retry HTTP 429 / transient errors with backoff")
-    ap.add_argument("--max-retries", type=int, default=1, help="Max retries per account")
-    ap.add_argument("--backoff", type=float, default=2.5, help="Base backoff seconds")
-    ap.add_argument("--region", default="IND", help="Region tag (default IND)")
+    ap.add_argument("--max-retries", type=int, default=2, help="Max retries per account")
+    ap.add_argument("--backoff", type=float, default=5.0, help="Base backoff seconds")
+    ap.add_argument("--region", default="IND", help="Region (IND, BD, SG, etc.)")
     ap.add_argument("--prefix", default=NICK_PREFIX, help="Nickname prefix")
     ap.add_argument("--out", default="accounts_out.json", help="Save created accounts JSON")
     args = ap.parse_args()
 
-    print(f"Starting cgxguestgen: count={args.count}, threads={args.threads}, retry_429={args.retry_429}, region={args.region}\n")
+    print(
+        f"Starting cgxguestgen: count={args.count}, batch={args.batch_size}, "
+        f"cooldown={args.batch_cooldown}s, region={args.region.upper()}\n"
+    )
     t0 = time.time()
     results = []
     lock = threading.Lock()
-    with ThreadPoolExecutor(max_workers=max(1, args.threads)) as ex:
-        futs = [
-            ex.submit(worker, i, args.delay, args.retry_429, args.max_retries, args.backoff, args.region, args.prefix)
-            for i in range(args.count)
-        ]
-        for fut in as_completed(futs):
-            r = fut.result()
-            with lock:
-                results.append(r)
-                if r["ok"]:
-                    print(f"[OK] #{r['idx']} uid={r.get('uid')} acc={r.get('account_id')} nick={r['nick']}")
-                else:
-                    print(f"[FAIL] #{r['idx']} stage={r['stage']} err={r['error'][:160]}")
+    bsize = args.batch_size if args.batch_size > 0 else args.count
+
+    for start in range(0, args.count, bsize):
+        end = min(args.count, start + bsize)
+        if start > 0 and args.batch_cooldown > 0:
+            print(f"[BATCH] Cooling down {args.batch_cooldown:.1f}s before #{start}..#{end - 1}...")
+            time.sleep(args.batch_cooldown)
+        with ThreadPoolExecutor(max_workers=max(1, min(args.threads, end - start))) as ex:
+            futs = [
+                ex.submit(worker, i, args.delay, args.retry_429, args.max_retries, args.backoff, args.region, args.prefix)
+                for i in range(start, end)
+            ]
+            for fut in as_completed(futs):
+                r = fut.result()
+                with lock:
+                    results.append(r)
+                    if r["ok"]:
+                        print(f"[OK] #{r['idx']} uid={r.get('uid')} acc={r.get('account_id')} nick={r['nick']}")
+                    else:
+                        print(f"[FAIL] #{r['idx']} stage={r['stage']} err={r['error'][:160]}")
 
     elapsed = time.time() - t0
     ok_list = [r["account"] for r in results if r["ok"]]
