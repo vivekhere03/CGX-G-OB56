@@ -1,0 +1,55 @@
+name: Distributed Guest Generator
+
+on:
+  workflow_dispatch:
+    inputs:
+      count_per_runner:
+        description: 'Accounts per runner'
+        required: true
+        default: '10'
+      threads:
+        description: 'Threads per runner'
+        required: true
+        default: '4'
+      region:
+        description: 'Target region (IND, BD, SG, etc.)'
+        required: true
+        default: 'IND'
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests pycryptodome
+
+      - name: Generate guest accounts
+        run: |
+          python cgxguestgen.py \
+            --count "${{ github.event.inputs.count_per_runner }}" \
+            --threads "${{ github.event.inputs.threads }}" \
+            --delay 0.3 \
+            --retry-429 \
+            --backoff 6.0 \
+            --region "${{ github.event.inputs.region }}" \
+            --out "accounts_runner_${{ matrix.runner }}.json"
+
+      - name: Upload accounts artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounts-runner-${{ matrix.runner }}
+          path: accounts_runner_*.json
+          if-no-files-found: ignore
