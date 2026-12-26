@@ -6,7 +6,7 @@ on:
       count_per_runner:
         description: 'Total accounts per runner'
         required: true
-        default: '100'
+        default: '75'
       batch_size:
         description: 'Burst size per cooldown cycle'
         required: true
@@ -14,7 +14,7 @@ on:
       batch_cooldown:
         description: 'Cooldown seconds between bursts'
         required: true
-        default: '35'
+        default: '70'
       threads:
         description: 'Threads per burst'
         required: true
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -51,8 +51,8 @@ jobs:
             --threads "${{ github.event.inputs.threads }}" \
             --delay 0 \
             --retry-429 \
-            --max-retries 2 \
-            --backoff 5.0 \
+            --max-retries 3 \
+            --backoff 15.0 \
             --region "${{ github.event.inputs.region }}" \
             --prefix "${{ github.event.inputs.prefix }}" \
             --out "accounts_runner_${{ matrix.runner }}.json"
